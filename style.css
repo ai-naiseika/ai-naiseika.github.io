@@ -388,6 +388,9 @@ main>nav,main>section.about{max-width:560px;margin:0 auto;padding:0 16px}
 .rows .item>a,.rows .item>.box{display:flex;gap:12px;align-items:flex-start;padding:11px 22px 11px 2px}
 .rows .th{flex:none;width:116px;margin-top:2px}
 .rows .tx{flex:1}
+/* 長い列は、見えていない行を組まない（連載が増えるほど、一覧の出るのが遅くなった 2026-12-19）。86px は1行の高さの見当 */
+.rows .item:nth-child(n+9){content-visibility:auto;contain-intrinsic-size:auto 86px}
+.rows .item>:focus-visible{outline-offset:-2px}
 .rows.one .th{width:44%}
 .rows .it-name{font-size:13.5px;line-height:1.5}
 /* 泉の一覧の頭：工房の BGM を聞く（1曲ずつ・メドレー）。聞いている曲は「■」、いま流れている曲に「♪」 */

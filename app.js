@@ -336,17 +336,9 @@
   });
   setInterval(() => { if (!document.hidden) { applyLight(); bgmUpdate(); } }, 60000);
 
-  // ---------- 舞台を画面に合わせる（設計は 390×640。PC の左右の森も同じ倍率）----------
+  // ---------- 舞台を画面に合わせる（ookisa.js が、最初に描く前にも同じ計算をしている）----------
   let scale = 1;
-  function fit() {
-    scale = Math.max(0.62, Math.min(innerWidth / 390, (innerHeight - 96) / 640, 1.45));
-    stage.style.transform = ui.style.transform = `scale(${scale})`;
-    wrap.style.height = `${Math.round(640 * scale)}px`;
-    document.documentElement.style.setProperty('--s', String(scale));   // 舞台の倍率（PC では舞台の外の字にも掛ける）
-    wrap.classList.toggle('wide', innerWidth > Math.round(390 * scale) + 1);   // 左右に空きがある時だけ広い森
-   // 壁が画面の外へ出きる大きさ
-    stage.style.setProperty('--wall-end', Math.max(5, innerWidth / 2 / scale / 90 + 1.5).toFixed(2));
-  }
+  const fit = () => { scale = window.koboFit(); };
 
   // ---------- 場所の札：立ち上がった紙の上の位置（板の幅・高さに対する割合）----------
   const ANCHOR = [
@@ -370,7 +362,9 @@
   function refreshMarks() { for (const [id, b] of labels) b.classList.toggle('visited', seen.has(id)); }
 
   // ひらいた形にしてから位置を測る（transform のかかった紙の、画面での箱）
+  let measured = false;
   function measure() {
+    measured = true;
     const opened = stage.classList.contains('open');
     setCls('instant', true);
     if (!opened) setCls('open', true);
@@ -397,6 +391,7 @@
     prompt.textContent = '行き先の札を押してください';
     if (actx) bgmOn();
     lifeStart(); refreshBack();
+    setTimeout(readAhead, 250);
   }
   function instantly(fn) { setCls('instant', true); fn(); void stage.offsetWidth; requestAnimationFrame(() => setCls('instant', false)); }
   // 開いた後の絵は、最初の絵の後に読む（先に押されたら、その時に）
@@ -407,10 +402,18 @@
     for (const im of document.querySelectorAll('img[data-src]')) { im.src = im.dataset.src.replace('_autumn.', `_${season}.`); im.removeAttribute('data-src'); }
     wrap.classList.remove('wait');
   }
-  if (document.readyState === 'complete') setTimeout(later, 0); else addEventListener('load', () => setTimeout(later, 0), { once: true });
+  // 開く前には要らない支度（札の位置・PC の木・妖精の粉）は、最初の絵の後の手すきに。先に押されたら、その時に。
+  //   始まりで測ると、ページの組み直しを待たされて、いちばん大きい絵が遅れる
+  function ready() {
+    if (measured) return;
+    placeTrees(); measure(); dustTick();
+  }
+  const idle = window.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 1500 }) : (f) => setTimeout(f, 200);
+  const after = () => { later(); idle(ready); };
+  if (document.readyState === 'complete') setTimeout(after, 0); else addEventListener('load', () => setTimeout(after, 0), { once: true });
   function open(now) {
     if (state !== 'closed') return;
-    later();
+    later(); ready();
     if (!now) { touch(); sound('open'); push('mura'); }   // さわってひらいた時だけ鳴る・履歴に積む
     if (now || reduce) { instantly(() => setCls('open', true)); settle(); return; }
     state = 'opening'; refreshBack();
@@ -546,9 +549,17 @@
     if (st !== DONE) box.addEventListener('click', () => say(li, w, st));
     return li;
   }
-  // 作品の一覧は、開いた場所の分だけ読む（本人 2026-11-02）。絵のある群は、見る・触れる作品を2列の札に、読む物（題の長い記事）を左に絵の行に。
+  // 作品の一覧は、本をひらくまで読まない（本人 2026-11-02）。ひらいて落ちついたら、字だけの一覧（全部で30KBほど）を1つずつ先に読む：
+  //   押してから読むと、作品が増えるほど一覧の出るのが遅くなった（2026-12-19）。絵は、その場所を開いてから。絵のある群は、見る・触れる作品を2列の札に、読む物（題の長い記事）を左に絵の行に。
   //   1つだけの群は、2列にすると右半分が空くので、大きめの絵の行に
-  const LEDGER = new Map();
+  const LEDGER = new Map(), reading = new Map();
+  function read(id) {   // 読みに行くのは1回だけ（先に読んでいる途中で押されたら、それを待つ）
+    if (!reading.has(id)) reading.set(id, fetch(DATA.ledger[id]).then((r) => r.ok ? r.json() : Promise.reject()).then((g) => { LEDGER.set(id, g); return g; }).finally(() => reading.delete(id)));
+    return reading.get(id);
+  }
+  async function readAhead() {
+    for (const p of DATA.places) if (!LEDGER.has(p.id)) try { await read(p.id); } catch (e) { return; }   // 読めない時は黙ってやめる（押した時に、もう一度読む）
+  }
   function fill(groups) {
     for (const g of groups) {
       const n = g.list.length, h = el('h3', 'grp', n > 6 ? `${g.name}（${n}）` : g.name);
@@ -561,7 +572,7 @@
     const wait = el('p', 'loading', '一覧を読みこんでいます…'), again = el('button', 'retry', 'もう一度');
     again.type = 'button'; again.addEventListener('click', () => { wait.remove(); load(id); });
     body.append(wait);
-    fetch(DATA.ledger[id]).then((r) => r.ok ? r.json() : Promise.reject()).then((g) => { LEDGER.set(id, g); if (wait.isConnected) { wait.remove(); fill(g); } },
+    read(id).then((g) => { if (wait.isConnected) { wait.remove(); fill(g); } },
       () => { wait.textContent = '一覧を読みこめませんでした。'; wait.append(again); });
   }
   function openSheet(id, from, quiet) {
@@ -604,6 +615,7 @@
     const n = DATA.counts[p.id];
     const b = el('button', 'place-btn'); b.type = 'button';
     b.append(el('span', 'n', p.name), el('span', 's', p.sub), el('span', 'c', `${n}`));
+    b.addEventListener('pointerdown', () => { if (!LEDGER.has(p.id)) read(p.id).catch(() => {}); });   // 本をひらかずに選ぶ時も、指が触れた時に読み始める
     b.addEventListener('click', () => openSheet(p.id, b));
     const li = el('li'); li.append(b); $('placeList').append(li);
   }
@@ -803,10 +815,9 @@
   fairyEl.addEventListener('transitionstart', (e) => { if (e.propertyName === 'left') { flying = true; clearTimeout(dustTimer); dustTick(); } });
   for (const t of ['transitionend', 'transitioncancel']) fairyEl.addEventListener(t, (e) => { if (e.propertyName === 'left') flying = false; });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !dustTimer) dustTick(); });
-  dustTick();
 
   // ---------- はじめ ----------
-  fit(); placeTrees(); applyLight(); measure(); refreshMarks();
+  fit(); applyLight(); refreshMarks();
   // 開き直した時は、いつも図書館（閉じた本）から。自動で先へ進めない。
   //   このタブでたどった段へ「戻る」・読み直しで来た時だけ、その段から。場所の一覧を指した住所（港町の部屋の「工房へもどる」など）は、その一覧から
   const k0 = stageOf(), here = !!(history.state && history.state.kobo === k0);
@@ -814,7 +825,7 @@
   if (location.hash && (!k0 || (k0 === 'mura' && !here))) setStage('');   // 知らない # と、開き直した時の村の # は消す
   else if (k0) show(k0);   // その段から、動きも音もなしに
   let rz = 0;
-  addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { fit(); placeTrees(); if (state !== 'opening') measure(); }); });
+  addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { fit(); if (measured) placeTrees(); if (measured && state !== 'opening') measure(); }); });
   // 検査が見るための窓（ページの動きは変えない）
   window.__kobo = Object.freeze({
     state: () => state, played: () => played.slice(), level, notes: () => Object.entries(SONG).flatMap(([n, l]) => l.flatMap(([i, m]) => (i === 'shake' ? [] : [].concat(m).map((x) => [n, x])))),   // 鈴のシャンは高さの無い金属音なので除く
