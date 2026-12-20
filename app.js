@@ -418,6 +418,7 @@
     if (now || reduce) { instantly(() => setCls('open', true)); settle(); return; }
     state = 'opening'; refreshBack();
     setCls('open', true);
+    setTimeout(readAhead, 1200);   // 村が起き上がる間に。曲（1曲 2.4MB）を読み始めるより先に、絵を通す
     skipBtn.hidden = false;
     prompt.textContent = '';
     timer = setTimeout(settle, 4300);
@@ -521,16 +522,28 @@
       else b.closest('li').classList.toggle('now', on && bgm.no === b.dataset.no);
     }
   }
-  // サムネイル（本人 2026-11-21「サムネイルなども利用して見やすく」）：同梱の焼いた絵だけ。一覧の窓の中で見えそうになった分だけ読む
+  // サムネイル（本人 2026-11-21「サムネイルなども利用して見やすく」）：同梱の焼いた絵だけ。
+  //   本をひらいたら、どの場所も最初の画面に入る HEAD 枚だけ先に読み（warm）、残りは一覧の窓の 1000px 手前まで来た分を読む。
+  //   押してから全部を取りに行くと、配る側に写しが無い時に1枚 0.2〜0.5秒かかり、ばらばらに遅れて出た（本人 2026-12-20「各リンクの画像を読み込むのが遅い」）
   const TH = /^thumbs\/[0-9a-f]{10}\.webp$/, pic = (w) => TH.test(w.img || '');
+  const HEAD = 6, warmed = new Map();
   const seeTh = new IntersectionObserver((es) => {
-    for (const e of es) if (e.isIntersecting) { seeTh.unobserve(e.target); e.target.src = e.target.dataset.src; }
-  }, { root: body, rootMargin: '360px 0px' });
+    for (const e of es) if (e.isIntersecting) { seeTh.unobserve(e.target); paint(e.target.querySelector('.th>img')); }
+  }, { root: body, rootMargin: '1000px 0px' });
+  function paint(i) {   // もう読めている絵は、浮かび上がらせずにその場で出す
+    i.src = i.dataset.src;
+    if (i.complete && i.naturalWidth) i.parentNode.classList.add('now', 'on');
+  }
+  function warm(p) {
+    if (navigator.connection && navigator.connection.saveData) return;   // 通信を節約する設定の端末では、先に読まない
+    const list = [...(p.head ? [p.head] : []), ...LEDGER.get(p.id)].flatMap((g) => g.list).filter(pic).slice(0, HEAD);
+    for (const { img } of list) if (!warmed.has(img)) { const i = new Image(); i.decoding = 'async'; i.src = img; warmed.set(img, i); }
+  }
   function thumb(src) {
     const f = el('span', 'th'), i = el('img');
     i.alt = ''; i.width = 320; i.height = 168; i.decoding = 'async'; i.dataset.src = src;
     i.addEventListener('load', () => f.classList.add('on'), { once: true });
-    f.append(i); seeTh.observe(i);
+    f.append(i);
     return f;
   }
   function item(w) {
@@ -539,18 +552,20 @@
     const box = st === DONE && url ? el('a') : el('button', 'box');
     if (box.tagName === 'A') box.href = url; else box.type = 'button';   // 外へは同じタブで（戻るで、この一覧へ帰れる）
     let tx = box;
-    if (pic(w)) { tx = el('span', 'tx'); box.append(thumb(w.img), tx); }
+    const th = pic(w) && thumb(w.img);
+    if (th) { tx = el('span', 'tx'); box.append(th, tx); }
     tx.append(el('span', 'it-name', w.name));
     if (w.note) tx.append(el('span', 'it-note', w.note));
     const meta = el('span', 'it-meta'), k = el('span', 'kind', w.kind); k.classList.add('k-' + w.kind); meta.append(k);
     if (st !== DONE) { const m = el('span', 'stat', st); m.prepend(el('i', 'mk ' + MARK[st])); meta.append(m); }
     if (w.date) meta.append(el('span', 'date', w.date.replace(/-/g, '.')));
     tx.append(meta); li.append(box);
+    if (th) { const first = warmed.get(w.img); if (first && first.complete) paint(th.firstChild); else seeTh.observe(li); }   // 見張るのは行（中身は、見えるまで組まない行がある）
     if (st !== DONE) box.addEventListener('click', () => say(li, w, st));
     return li;
   }
-  // 作品の一覧は、本をひらくまで読まない（本人 2026-11-02）。ひらいて落ちついたら、字だけの一覧（全部で30KBほど）を1つずつ先に読む：
-  //   押してから読むと、作品が増えるほど一覧の出るのが遅くなった（2026-12-19）。絵は、その場所を開いてから。絵のある群は、見る・触れる作品を2列の札に、読む物（題の長い記事）を左に絵の行に。
+  // 作品の一覧は、本をひらくまで読まない（本人 2026-11-02）。ひらいて落ちついたら、字だけの一覧（全部で30KBほど）を1つずつ先に読み、続けて場所ごとの最初の絵を読む：
+  //   押してから読むと、作品が増えるほど一覧の出るのが遅くなった（2026-12-19）。絵のある群は、見る・触れる作品を2列の札に、読む物（題の長い記事）を左に絵の行に。
   //   1つだけの群は、2列にすると右半分が空くので、大きめの絵の行に
   const LEDGER = new Map(), reading = new Map();
   function read(id) {   // 読みに行くのは1回だけ（先に読んでいる途中で押されたら、それを待つ）
@@ -559,6 +574,7 @@
   }
   async function readAhead() {
     for (const p of DATA.places) if (!LEDGER.has(p.id)) try { await read(p.id); } catch (e) { return; }   // 読めない時は黙ってやめる（押した時に、もう一度読む）
+    DATA.places.forEach(warm);
   }
   function fill(groups) {
     for (const g of groups) {

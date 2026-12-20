@@ -374,8 +374,9 @@ main>nav,main>section.about{max-width:560px;margin:0 auto;padding:0 16px}
 .item>.box::after{content:"…";position:absolute;right:4px;top:10px;color:var(--apricot)}
 /* サムネイル（本人 2026-11-21）：絵は紙に貼った1枚。黒い枠でなく、白い切り口と後ろへ落ちる淡い影（工房の絵の約束）。読むまでは紙の色で場所を取る */
 .th{position:relative;display:block;aspect-ratio:320/168;border-radius:5px;overflow:hidden;background:#ece2cf;box-shadow:0 0 0 2px #fffdf7,1px 3px 7px rgba(110,90,60,.24)}
-.th>img{display:block;width:100%;height:100%;opacity:0;transition:opacity .4s}
+.th>img{display:block;width:100%;height:100%;opacity:0;transition:opacity .15s}
 .th.on>img{opacity:1}
+.th.now>img{transition:none}
 .tx{display:block;min-width:0}
 /* 見る・触れる作品は2列の札（絵が上・題が下） */
 .items.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:row dense;gap:18px 13px;padding:6px 2px 4px}
